@@ -43,6 +43,12 @@ from core import budget, config, db
 
 SPEND_CATEGORY = "thumbnail"
 
+# Referans kare kirpma penceresi (oran). SceneView karakterleri taban
+# cizgisine (BASELINE_PCT=72) oturtuyor ve yatayda ortaya yakin yerlestiriyor;
+# bu pencere o bandi 16:9 koruyarak sikistiriyor.
+CROP_W, CROP_H = 0.62, 0.62
+CROP_X, CROP_Y = 0.19, 0.24
+
 # Kanal A'nın görsel dili — content-guidelines §4'ten. Prompt'a bunlar
 # giriyor ki thumbnail videodan kopuk görünmesin.
 VISUAL_LANGUAGE = (
@@ -63,6 +69,32 @@ class ThumbnailError(Exception):
     """Thumbnail üretilemedi. Hattı durdurmaz."""
 
 
+# Format API'nin SOYLEDIGI degil, baytlarin KENDISI. Canli cagrida
+# `output_format: "jpeg"` istenmesine ragmen PNG dondu; dosyayi .jpg olarak
+# kaydedip YouTube'a image/jpeg diye yuklemek thumbnail'i reddettirirdi.
+# YouTube thumbnails.set JPEG, PNG, GIF ve BMP kabul ediyor, o yuzden
+# donusturmeye gerek yok — dogru adi ve dogru mimetype'i vermek yeterli.
+_SIGNATURES: tuple[tuple[bytes, str, str], ...] = (
+    (b"\xff\xd8\xff", "jpg", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", "png", "image/png"),
+    (b"GIF8", "gif", "image/gif"),
+    (b"BM", "bmp", "image/bmp"),
+)
+
+
+def detect_format(data: bytes) -> tuple[str, str]:
+    """(uzanti, mimetype). Taninmayan bicim ThumbnailError."""
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        # WebP'yi YouTube kabul etmiyor; erken ve net soyle.
+        raise ThumbnailError(
+            "Model WebP dondurdu; YouTube thumbnail'de WebP kabul etmiyor."
+        )
+    for signature, ext, mime in _SIGNATURES:
+        if data.startswith(signature):
+            return ext, mime
+    raise ThumbnailError(f"Taninmayan gorsel bicimi: {data[:8]!r}")
+
+
 @dataclass
 class ThumbnailResult:
     job_id: int
@@ -70,6 +102,7 @@ class ThumbnailResult:
     cost_usd: float
     model: str
     prompt: str
+    mimetype: str = "image/jpeg"
 
     @property
     def size_kb(self) -> int:
@@ -99,12 +132,25 @@ def extract_reference_frame(video_path: Path, at_seconds: float = 0.0) -> bytes 
     if not exe or not video_path.exists():
         return None
 
+    # Kare GONDERILMEDEN once kirpiliyor.
+    #
+    # Referans-gudumlu uretim referansin duzenini koruyor: model "yakinlas"
+    # talimatini kismen uyguluyor ve genis plana demirli kaliyor. Iki canli
+    # denemede de karakterler thumbnail icin kucuk kaldi.
+    #
+    # Modelle guresmek yerine kaynagi kirpiyoruz — o zaman "duzeni koru"
+    # egilimi aleyhimize degil lehimize calisiyor. Nereyi kirpacagimizi
+    # tahmin etmek gerekmiyor: SceneView karakterleri sabit konuma koyuyor
+    # (backgrounds/layout.ts BASELINE_PCT=72), yani kadrajdaki yerleri belli.
+    crop = f"crop=iw*{CROP_W}:ih*{CROP_H}:iw*{CROP_X}:ih*{CROP_Y}"
+
     proc = subprocess.run(
         [
             exe, "-hide_banner", "-loglevel", "error",
             "-ss", str(max(0.0, at_seconds)),
             "-i", str(video_path),
             "-frames:v", "1",
+            "-vf", crop,
             "-f", "image2pipe", "-vcodec", "png", "-",
         ],
         capture_output=True,
@@ -138,13 +184,19 @@ def build_prompt(job: dict[str, Any]) -> str:
     if companion:
         subject += f" together with a {companion}"
 
+    # Kompozisyon talimati ONCE geliyor. Ilk surumde tarif once, kompozisyon
+    # sonra yazilmisti ve model referansi oldugu gibi tekrarladi: karakterler
+    # thumbnail icin fazla kucuk kaldi. YouTube akisinda kare ~320px genisligine
+    # inildigi icin "biraz daha buyuk" yetmiyor, olcu vermek gerekiyor.
     return (
-        f"A YouTube thumbnail for a calm children's bedtime story. "
-        f"{subject}, in a {setting}. "
+        f"Close-up YouTube thumbnail. Crop in tight on the characters: "
+        f"{subject} should fill about half the frame height, placed left of "
+        f"centre, with the companion beside them slightly smaller. "
+        f"This is viewed at 320 pixels wide, so the characters must read "
+        f"instantly — do not reproduce a wide establishing shot. "
+        f"Setting: a {setting}, kept simple and pushed to the background. "
         f"Keep the exact character designs, colours and art style from the "
         f"reference image — same otter, same companion, same palette. "
-        f"Recompose them into a clear, uncluttered thumbnail: subjects larger "
-        f"and centred, generous empty space, readable at small size. "
         f"Style: {VISUAL_LANGUAGE}. Avoid: {NEGATIVE}."
     )
 
@@ -176,8 +228,13 @@ def _openrouter_generate(prompt: str, reference_png: bytes | None) -> tuple[byte
         "output_format": "jpeg",
     }
     if reference_png:
+        # `input_references` duz dize DEGIL, nesne dizisi bekliyor. Dokumantasyon
+        # "base64 data URLs" dediginden once dize gonderilmisti ve API 400 ile
+        # reddetti (ZodError: expected object, received string).
         data_url = "data:image/png;base64," + base64.b64encode(reference_png).decode()
-        body["input_references"] = [data_url]
+        body["input_references"] = [
+            {"type": "image_url", "image_url": {"url": data_url}}
+        ]
 
     request = urllib.request.Request(
         config.OPENROUTER_IMAGES_URL,
@@ -212,8 +269,21 @@ def _openrouter_generate(prompt: str, reference_png: bytes | None) -> tuple[byte
 # Üretim
 # --------------------------------------------------------------------------
 
-def path_for(job_id: int) -> Path:
-    return config.THUMBNAIL_DIR / f"job_{job_id}.jpg"
+def path_for(job_id: int, ext: str = "jpg") -> Path:
+    return config.THUMBNAIL_DIR / f"job_{job_id}.{ext}"
+
+
+def find(job_id: int) -> Path | None:
+    """Uretilmis thumbnail'i uzantisindan bagimsiz bulur.
+
+    Model hangi bicimi dondurduyse dosya o adla duruyor; cagiranlar uzanti
+    tahmin etmemeli.
+    """
+    if not config.THUMBNAIL_DIR.exists():
+        return None
+    for candidate in sorted(config.THUMBNAIL_DIR.glob(f"job_{job_id}.*")):
+        return candidate
+    return None
 
 
 def generate(job_id: int, generator: Generator | None = None) -> ThumbnailResult:
@@ -255,8 +325,13 @@ def generate(job_id: int, generator: Generator | None = None) -> ThumbnailResult
             f"{config.THUMBNAIL_MAX_BYTES // 1024} KB."
         )
 
+    ext, mimetype = detect_format(image)
+
     config.THUMBNAIL_DIR.mkdir(parents=True, exist_ok=True)
-    target = path_for(job_id)
+    # Onceki denemeden baska uzantili bir dosya kalmis olabilir.
+    if (stale := find(job_id)) is not None:
+        stale.unlink()
+    target = path_for(job_id, ext)
     target.write_bytes(image)
 
     # Gerçekleşen maliyet deftere: tahmin değil, API'nin söylediği.
@@ -268,6 +343,7 @@ def generate(job_id: int, generator: Generator | None = None) -> ThumbnailResult
         cost_usd=cost,
         model=config.THUMBNAIL_MODEL,
         prompt=prompt,
+        mimetype=mimetype,
     )
 
 

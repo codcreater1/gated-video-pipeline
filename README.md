@@ -365,12 +365,47 @@ there is no fixed per-image price to hard-code. The budget gate pre-checks with 
 deliberately conservative figure, then the ledger records the real `usage.cost`
 the API returns.
 
+![A generated thumbnail: Fen and a fox in a snowy pine forest](docs/images/thumbnail-example.jpg)
+
+<sub>Generated live through OpenRouter for $0.039. Fen's design comes straight from
+the episode's own rendered frame — the model recomposed it rather than inventing
+an otter.</sub>
+
+### Two things the live call taught us
+
+**The reference frame is cropped before it is sent.** Reference-guided generation
+preserves the reference's layout, so "crop in tight" was only half-obeyed and the
+characters stayed too small to read at 320px. Fighting that with a stronger prompt
+did not work. Cropping the source instead turns the model's layout-preservation
+from a liability into the mechanism — and where to crop is not a guess, because
+`SceneView` places the characters at fixed positions.
+
+**The output format is read from the bytes, not from the request.** The API was
+asked for `jpeg` and returned PNG. Saving that as `.jpg` and uploading it to
+YouTube as `image/jpeg` would have had the thumbnail rejected. `detect_format()`
+inspects the magic bytes and picks both the extension and the mimetype from what
+actually arrived.
+
+Neither was visible from the documentation or from the mocked tests. They only
+appeared on the first real call — which is the argument for making that call
+before shipping, not after.
+
+### The test suite must not be able to spend money
+
+Once a real key was present in `.env`, the pipeline's thumbnail stage started
+making live calls **inside the test suite**: a full run went from 50 seconds to
+287, quietly buying a thumbnail for every test that exercised the pipeline.
+
+`tests/conftest.py` now blanks every paid-API key for the duration of every test,
+and a test asserts that guard holds. A "forgot to inject the fake" mistake should
+surface as a failure, not as a bill.
+
 If `OPENROUTER_API_KEY` is unset the step is skipped and the pipeline continues —
 a missing thumbnail is not a reason to consider a video unproduced.
 
 ## Status
 
-Implemented and tested end to end: ideation with performance feedback, scripting, storyboarding, narration, TTS, the background pack, rendering in both aspect ratios, all four gates, the review queue, YouTube publishing, post-publish analytics, the database, and the CLI — **220 tests**, run on every push by CI.
+Implemented and tested end to end: ideation with performance feedback, scripting, storyboarding, narration, TTS, the background pack, rendering in both aspect ratios, all four gates, the review queue, YouTube publishing, post-publish analytics, the database, and the CLI — **231 tests**, run on every push by CI.
 
 Neither the upload nor the analytics path touches a Google API in tests: the uploader and the metrics fetcher are both injectable, so the tests assert what *would* be sent and what *would* be done with what comes back.
 
@@ -396,7 +431,7 @@ Next: Channel B is written and configured but stays inactive until Channel A has
 │  └─ src/
 │     ├─ characters/   #   Fen and companions, drawn in SVG
 │     └─ backgrounds/  #   12 terrains resolved from the asset id
-├─ tests/              # 220 tests, no external-drive dependency
+├─ tests/              # 231 tests, no external-drive dependency
 ├─ workflows/          # n8n exports — the scheduler side
 ├─ scripts/n8n.ps1     # n8n launcher
 └─ docs/

@@ -233,3 +233,150 @@ def test_thumbnail_yoksa_kart_bos_alanla_gelir(tmp_path, monkeypatch):
     card = approval.submit(_job())
 
     assert card.thumbnail_path == ""
+
+
+# --------------------------------------------------------------------------
+# Bicim tespiti — canli cagrida yakalanan hata
+# --------------------------------------------------------------------------
+# Model `output_format: "jpeg"` istenmesine ragmen PNG dondurdu. Dosya .jpg
+# olarak kaydedilip YouTube'a image/jpeg diye yuklenseydi thumbnail
+# reddedilirdi. Bu testler bicimin API'nin iddiasindan degil baytlardan
+# okundugunu kilitliyor.
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 400
+JPEG = b"\xff\xd8\xff" + b"x" * 400
+WEBP = b"RIFF" + b"\x00" * 4 + b"WEBP" + b"x" * 400
+
+
+def test_png_yaniti_png_olarak_kaydedilir():
+    job_id = _job()
+    result = thumbnail.generate(job_id, generator=FakeGenerator(image=PNG))
+
+    assert result.path.suffix == ".png"
+    assert result.mimetype == "image/png"
+    assert result.path.exists()
+
+
+def test_jpeg_yaniti_jpg_olarak_kaydedilir():
+    result = thumbnail.generate(_job(), generator=FakeGenerator(image=JPEG))
+
+    assert result.path.suffix == ".jpg"
+    assert result.mimetype == "image/jpeg"
+
+
+def test_webp_reddedilir():
+    """YouTube thumbnail'de WebP kabul etmiyor — erken ve net söyle."""
+    with pytest.raises(thumbnail.ThumbnailError, match="WebP"):
+        thumbnail.generate(_job(), generator=FakeGenerator(image=WEBP))
+
+
+def test_taninmayan_bicim_reddedilir():
+    with pytest.raises(thumbnail.ThumbnailError, match="Taninmayan"):
+        thumbnail.generate(_job(), generator=FakeGenerator(image=b"NOTANIMAGE"))
+
+
+def test_find_uzantidan_bagimsiz_buluyor():
+    """Çağıranlar uzantı tahmin etmemeli."""
+    job_id = _job()
+    thumbnail.generate(job_id, generator=FakeGenerator(image=PNG))
+
+    found = thumbnail.find(job_id)
+    assert found is not None
+    assert found.suffix == ".png"
+
+
+def test_yeniden_uretim_eski_uzantiyi_birakmaz():
+    """PNG'den JPEG'e geçilirse iki dosya kalmamalı — hangisinin geçerli
+    olduğu belirsizleşir ve `find()` yanlışını seçebilir."""
+    job_id = _job()
+    thumbnail.generate(job_id, generator=FakeGenerator(image=PNG))
+    thumbnail.generate(job_id, generator=FakeGenerator(image=JPEG))
+
+    kalanlar = sorted(p.suffix for p in config.THUMBNAIL_DIR.glob(f"job_{job_id}.*"))
+    assert kalanlar == [".jpg"]
+
+
+def test_thumbnail_yokken_find_none_doner():
+    assert thumbnail.find(_job()) is None
+
+
+def test_publish_mimetype_dosyadan_turetiyor(tmp_path):
+    """publish.set_thumbnail sabit image/jpeg kullanmamalı."""
+    from core import publish
+
+    png_path = tmp_path / "job_1.png"
+    png_path.write_bytes(PNG)
+
+    gonderilen: dict = {}
+
+    class FakeService:
+        def thumbnails(self):
+            return self
+
+        def set(self, videoId, media_body):  # noqa: N803 — Google API imzası
+            gonderilen["mimetype"] = media_body.mimetype()
+            return self
+
+        def execute(self):
+            return {}
+
+    import core.publish as pub
+
+    orig = pub._service
+    pub._service = lambda channel: FakeService()
+    try:
+        ok = publish.set_thumbnail(config.Channel.BEDTIME, "vid123", png_path)
+    finally:
+        pub._service = orig
+
+    assert ok
+    assert gonderilen["mimetype"] == "image/png"
+
+
+def test_publish_thumbnail_yoksa_false_doner():
+    from core import publish
+
+    assert publish.set_thumbnail(config.Channel.BEDTIME, "vid123", None) is False
+
+
+# --------------------------------------------------------------------------
+# Ucretli API korumasi
+# --------------------------------------------------------------------------
+
+def test_test_paketi_ucretli_api_cagiramaz():
+    """conftest korumasini kilitler.
+
+    Bu bir olaydan sonra yazildi: .env'e anahtar eklenince pipeline.run()
+    icindeki thumbnail.ensure() gercek cagrilar yapmaya basladi ve tam kosu
+    50 saniyeden 287 saniyeye cikti — her hat calistiran test bir thumbnail
+    satin aliyordu. Koruma kaldirilirsa bu test kirilsin.
+    """
+    assert not thumbnail.configured(), (
+        "testte OPENROUTER_API_KEY dolu — test paketi para harcayabilir"
+    )
+    assert config.OPENROUTER_API_KEY == ""
+
+
+def test_hat_thumbnail_uretecini_enjekte_edebiliyor():
+    """Diger dis bagimliliklar gibi thumbnail de enjekte edilebilmeli."""
+    from test_pipeline import fake_generator, fake_narrator, fake_renderer
+
+    from core import pipeline
+
+    cagrildi: list[str] = []
+
+    def sahte(prompt, reference_png):
+        cagrildi.append(prompt)
+        return b"\xff\xd8\xff" + b"x" * 300, 0.01
+
+    results = pipeline.run(
+        generator=fake_generator(),
+        narrator=fake_narrator(),
+        renderer=fake_renderer,
+        thumbnailer=sahte,
+    )
+
+    stage = next(r for r in results if r.stage == "thumbnail")
+    assert stage.ok
+    assert stage.detail != "atlandi"
+    assert cagrildi, "enjekte edilen üreteç çağrılmadı"

@@ -340,7 +340,9 @@ def _youtube_upload(
     return str(video_id)
 
 
-def set_thumbnail(channel: config.Channel, video_id: str, image_path: Path) -> bool:
+def set_thumbnail(
+    channel: config.Channel, video_id: str, image_path: Path | None
+) -> bool:
     """Yuklenmis videoya thumbnail atar.
 
     Basarisizligi yayini geri almaz: video zaten YouTube'da. Thumbnail
@@ -350,7 +352,17 @@ def set_thumbnail(channel: config.Channel, video_id: str, image_path: Path) -> b
     Not: `thumbnails.set` YPP'ye kabul edilmemis kanallarda 403 doner —
     ozel thumbnail dogrulanmis kanal ozelligi. Bu beklenen bir durum.
     """
-    if not image_path.exists():
+    if image_path is None or not image_path.exists():
+        return False
+
+    # Mimetype dosyanin KENDISINDEN. Model istenen bicimi vermeyebiliyor
+    # (canli cagrida jpeg istenip PNG dondu); yanlis mimetype ile yuklemek
+    # thumbnail'i reddettirirdi.
+    from core import thumbnail as _thumb
+
+    try:
+        _, mimetype = _thumb.detect_format(image_path.read_bytes()[:16])
+    except _thumb.ThumbnailError:
         return False
 
     try:
@@ -359,7 +371,7 @@ def set_thumbnail(channel: config.Channel, video_id: str, image_path: Path) -> b
 
         service.thumbnails().set(
             videoId=video_id,
-            media_body=MediaFileUpload(str(image_path), mimetype="image/jpeg"),
+            media_body=MediaFileUpload(str(image_path), mimetype=mimetype),
         ).execute()
         return True
     except Exception:  # noqa: BLE001 — thumbnail yayini bozmamali
@@ -474,7 +486,7 @@ def publish(
     # olursa yayin geri alinmaz; YouTube kendi karesini secer.
     from core import thumbnail
 
-    result.thumbnail_set = set_thumbnail(channel, video_id, thumbnail.path_for(job_id))
+    result.thumbnail_set = set_thumbnail(channel, video_id, thumbnail.find(job_id))
 
     _archive_card(job_id, result)
     return result

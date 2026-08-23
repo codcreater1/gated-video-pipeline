@@ -258,6 +258,7 @@ def run(
     generator: ScriptGenerator | None = None,
     narrator: Narrator | None = None,
     renderer=None,
+    thumbnailer=None,
 ) -> list[StageResult]:
     """Bir videoyu üretim hattından geçirir.
 
@@ -312,7 +313,7 @@ def run(
     # yayinlanabilir, YouTube kendi karesini secer.
     from core import thumbnail
 
-    thumb = thumbnail.ensure(job_id)
+    thumb = thumbnail.ensure(job_id, generator=thumbnailer)
     results.append(
         StageResult(
             job_id,

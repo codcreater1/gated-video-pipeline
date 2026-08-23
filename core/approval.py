@@ -79,8 +79,7 @@ def _thumbnail_for(job_id: int) -> Path | None:
     """Uretilmisse thumbnail yolu. Yoksa None — thumbnail zorunlu degil."""
     from core import thumbnail
 
-    path = thumbnail.path_for(job_id)
-    return path if path.exists() else None
+    return thumbnail.find(job_id)
 
 
 def _card_path(job_id: int) -> Path:
