@@ -1,0 +1,219 @@
+{
+  "name": "Otomasyon - Uretim",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "name": "Her sabah 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "command": "={{ $env.OTOMASYON_BIN }} run --json --channel bedtime"
+      },
+      "name": "Hatti calistir",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        40,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// `otomasyon run --json` tek satir JSON basar.\n// Cikis kodu: 0 uretildi | 10 kapi durdurdu | 1 ariza.\nconst out = $input.first().json;\nconst text = (out.stdout || '{}').trim();\nconst report = JSON.parse(text.split('\\n').pop());\nreturn [{ json: Object.assign({}, report, { exitCode: out.exitCode }) }];"
+      },
+      "name": "Sonucu ayristir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.outcome }}",
+                    "rightValue": "produced",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "outputKey": "produced"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.outcome }}",
+                    "rightValue": "halted",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "outputKey": "halted"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.outcome }}",
+                    "rightValue": "failed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "outputKey": "failed"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Sonuca gore dallan",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        560,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Onay bekliyor - bildir",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        820,
+        140
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Kapi durdurdu - SESSIZ",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        820,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "ARIZA - uyar",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        820,
+        460
+      ]
+    }
+  ],
+  "connections": {
+    "Her sabah 09:00": {
+      "main": [
+        [
+          {
+            "node": "Hatti calistir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hatti calistir": {
+      "main": [
+        [
+          {
+            "node": "Sonucu ayristir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sonucu ayristir": {
+      "main": [
+        [
+          {
+            "node": "Sonuca gore dallan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sonuca gore dallan": {
+      "main": [
+        [
+          {
+            "node": "Onay bekliyor - bildir",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Kapi durdurdu - SESSIZ",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ARIZA - uyar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

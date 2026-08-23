@@ -1,6 +1,8 @@
 """Orkestratör — hattı uçtan uca yürütür ve kapıları sırayla uygular.
 
-n8n bu modülü çağırır; iş mantığı burada, zamanlama ve bildirim orada.
+n8n bu modülü `otomasyon run` üzerinden çağırır; iş mantığı burada,
+zamanlama ve bildirim orada. Aradaki sözleşme dosyanın sonunda:
+üç çıkış kodu ve `report()` çıktısı (bkz. workflows/production.json).
 
 Aşama sırası kasıtlıdır:
 
@@ -46,11 +48,23 @@ class ScriptGenerator(Protocol):
 
 @dataclass
 class StageResult:
+    """Bir aşamanın sonucu.
+
+    `halted` ile `ok=False` arasındaki fark otomasyonun can damarı: bir kapının
+    işi durdurması NORMAL çalışmadır, arıza değil. İkisi de aynı görünürse
+    zamanlayıcı, varyasyon kapısı her işini yaptığında operatöre alarm üretir —
+    sonra alarmlar kapatılır, sonra gerçek arıza kaçırılır.
+
+    Ayrımı burada tutuyoruz, çağıranın hata metnini ayrıştırmasına bırakmıyoruz.
+    """
+
     job_id: int
     stage: str
     ok: bool
     detail: str
     payload: dict[str, Any] | None = None
+    # Kapı durdurdu (beklenen). False + halted=False = gerçek arıza.
+    halted: bool = False
 
     def __bool__(self) -> bool:
         return self.ok
@@ -79,6 +93,7 @@ def check_cadence(channel: config.Channel, fmt: str) -> StageResult:
         return StageResult(
             0, "kadans", False,
             f"Bugün {published} video yayınlandı, mutlak tavan {cap}. Üretim durdu.",
+            halted=True,
         )
     return StageResult(0, "kadans", True, f"Bugün {published}/{cap} yayınlandı.")
 
@@ -108,7 +123,7 @@ def write_script(
         result = gen(job_id, premise, fmt)
     except budget.BudgetExceeded as exc:
         db.update_job(job_id, status=db.JobStatus.FAILED.value, rejection_reason=str(exc))
-        return StageResult(job_id, "senaryo", False, f"BÜTÇE: {exc}")
+        return StageResult(job_id, "senaryo", False, f"BÜTÇE: {exc}", halted=True)
     except Exception as exc:
         db.update_job(job_id, status=db.JobStatus.FAILED.value, rejection_reason=str(exc))
         return StageResult(job_id, "senaryo", False, f"Senaryo üretilemedi: {exc}")
@@ -198,7 +213,13 @@ def check_variation(job_id: int, voice_id: str) -> StageResult:
 
     notes = [f"{c.axis}: {c.detail}" for c in verdict.checks]
     return StageResult(
-        job_id, "varyasyon", verdict.passed, verdict.reason, payload={"notes": notes}
+        job_id,
+        "varyasyon",
+        verdict.passed,
+        verdict.reason,
+        payload={"notes": notes},
+        # Kapının reddi arıza değil, tasarlanmış davranış.
+        halted=not verdict.passed,
     )
 
 
@@ -252,7 +273,9 @@ def run(
 
     profile = config.CHANNELS[channel]
     if not profile.active:
-        results.append(StageResult(0, "kanal", False, f"{channel.value} pasif."))
+        results.append(
+            StageResult(0, "kanal", False, f"{channel.value} pasif.", halted=True)
+        )
         return results
 
     job_id, premise = create_job(channel, fmt)
@@ -295,3 +318,69 @@ def summary(results: list[StageResult]) -> str:
         mark = "OK  " if r.ok else "DUR "
         lines.append(f"  [{mark}] {r.stage.ljust(10)} {r.detail}")
     return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------
+# Otomasyon sözleşmesi
+# --------------------------------------------------------------------------
+# n8n bu modülü doğrudan çağıramaz; `otomasyon run` üzerinden çağırır ve
+# çıkış kodu ile JSON'a bakarak dallanır. Aşağıdaki üç kod ve `report()`
+# çıktısı bu yüzden bir SÖZLEŞME: değişirlerse workflow'lar sessizce yanlış
+# dallanır. tests/test_automation.py bu sözleşmeyi kilitler.
+
+EXIT_PRODUCED = 0
+"""Video üretildi ve onay kuyruğunda."""
+
+EXIT_FAILED = 1
+"""Gerçek arıza — insan bakmalı."""
+
+EXIT_HALTED = 10
+"""Bir kapı durdurdu. NORMAL çalışma; alarm üretilmemeli.
+
+Ayrı bir kod olmasının sebebi: kapı durdurmalarını arızayla aynı kefeye
+koymak, günlük tavan dolduğu her akşam alarm üretirdi. Bir süre sonra
+alarmlar kapatılır ve gerçek arıza kaçırılır.
+"""
+
+
+def outcome(results: list[StageResult]) -> str:
+    """`produced` | `halted` | `failed`."""
+    failed = [r for r in results if not r.ok]
+    if not failed:
+        return "produced"
+    return "halted" if all(r.halted for r in failed) else "failed"
+
+
+def exit_code(results: list[StageResult]) -> int:
+    return {
+        "produced": EXIT_PRODUCED,
+        "halted": EXIT_HALTED,
+        "failed": EXIT_FAILED,
+    }[outcome(results)]
+
+
+def report(results: list[StageResult]) -> dict[str, Any]:
+    """Zamanlayıcının okuduğu biçim. Alan adları sözleşmenin parçası."""
+    kind = outcome(results)
+    stopper = next((r for r in results if not r.ok), None)
+    job_id = next((r.job_id for r in reversed(results) if r.job_id), 0)
+
+    # `if stopper` YAZMA. StageResult.__bool__ `ok` döndürüyor ve durduran
+    # aşama tanımı gereği ok=False — doğruluk kontrolü onu "yok" sayardı,
+    # rapor da hiçbir zaman durma sebebi taşımazdı.
+    return {
+        "outcome": kind,
+        "ok": kind == "produced",
+        "job_id": job_id,
+        "stopped_at": stopper.stage if stopper is not None else None,
+        "reason": stopper.detail if stopper is not None else None,
+        "stages": [
+            {
+                "stage": r.stage,
+                "ok": r.ok,
+                "halted": r.halted,
+                "detail": r.detail,
+            }
+            for r in results
+        ],
+    }

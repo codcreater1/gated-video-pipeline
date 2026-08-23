@@ -13,6 +13,7 @@
     otomasyon analytics         # yayın sonrası performans ve eksen ağırlıkları
     otomasyon short <id>        # yayınlanmış bölümden dikey Short türet
     otomasyon compile           # yayınlanmış bölümlerden 40-60 dk derleme
+    otomasyon run               # hattı uçtan uca yürüt (n8n bunu çağırır)
 """
 
 from __future__ import annotations
@@ -245,11 +246,34 @@ def authorize(channel: str) -> None:
 
 
 @app.command()
-def uploads() -> None:
-    """Onaylanmış ama henüz YouTube'a yüklenmemiş işler."""
+def uploads(
+    as_json: bool = typer.Option(False, "--json", help="Makine okunur çıktı"),
+) -> None:
+    """Onaylanmış ama henüz YouTube'a yüklenmemiş işler.
+
+    `--json` zamanlayıcı içindir: n8n bu listeyi dolaşıp her iş için
+    `otomasyon publish <id>` çağırır. Boş liste de geçerli bir cevaptır,
+    hata değil.
+    """
     from core import publish
 
     jobs = publish.pending_uploads()
+
+    if as_json:
+        print(json.dumps(
+            [
+                {
+                    "job_id": j["id"],
+                    "channel": j["channel"],
+                    "format": j["format"],
+                    "title": j["title"] or "",
+                }
+                for j in jobs
+            ],
+            ensure_ascii=False,
+        ))
+        return
+
     if not jobs:
         console.print("Yükleme bekleyen iş yok.")
         return
@@ -364,6 +388,68 @@ def compile_cmd(
 
     approval.submit(job_id, variation_notes=[f"{len(plan.members)} bölümden derlendi"])
     console.print(f"\n[dim]İncelemek için: otomasyon review {job_id}[/dim]")
+
+
+@app.command()
+def run(
+    channel: str = typer.Option("bedtime", help="Kanal"),
+    fmt: str = typer.Option("episode", "--format", help="episode | short"),
+    as_json: bool = typer.Option(False, "--json", help="Makine okunur çıktı"),
+) -> None:
+    """Hattı uçtan uca yürütür. Yayın YAPMAZ — onay kuyruğunda bırakır.
+
+    Zamanlayıcının (n8n) çağırdığı komut budur. Çıkış kodu üç durumu ayırır:
+
+        0  video üretildi, onay bekliyor
+        10 bir kapı durdurdu — NORMAL, alarm üretme
+        1  gerçek arıza — insan bakmalı
+
+    10'un ayrı olması kritik: kapı durdurmalarını arızayla aynı kefeye koymak,
+    günlük tavan dolduğu her akşam alarm üretirdi.
+    """
+    from core import pipeline
+
+    try:
+        ch = config.Channel(channel)
+    except ValueError as exc:
+        console.print(f"[red]Bilinmeyen kanal: {channel}[/red]")
+        raise typer.Exit(pipeline.EXIT_FAILED) from exc
+
+    try:
+        results = pipeline.run(channel=ch, fmt=fmt)
+    except Exception as exc:  # noqa: BLE001 — zamanlayıcıya net kod dönmeli
+        if as_json:
+            print(json.dumps(
+                {
+                    "outcome": "failed",
+                    "ok": False,
+                    "job_id": 0,
+                    "stopped_at": None,
+                    "reason": f"{type(exc).__name__}: {exc}",
+                    "stages": [],
+                },
+                ensure_ascii=False,
+            ))
+        else:
+            console.print(f"[red]Hat çalıştırılamadı: {exc}[/red]")
+        raise typer.Exit(pipeline.EXIT_FAILED) from exc
+
+    report = pipeline.report(results)
+
+    if as_json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        console.print(pipeline.summary(results))
+        style = {"produced": "green", "halted": "yellow", "failed": "red"}[
+            report["outcome"]
+        ]
+        console.print(f"\n[{style}]{report['outcome']}[/{style}]", end="")
+        if report["stopped_at"]:
+            console.print(f" — {report['stopped_at']}: {report['reason']}")
+        else:
+            console.print(f" — iş #{report['job_id']} onay kuyruğunda")
+
+    raise typer.Exit(pipeline.exit_code(results))
 
 
 @app.command()

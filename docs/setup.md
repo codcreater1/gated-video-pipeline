@@ -210,4 +210,40 @@ Check the version:
 
 All of n8n's state — workflows, credentials, its own SQLite database — lives under `%LOCALAPPDATA%\otomasyon-tools\n8n\`, set by `N8N_USER_FOLDER` in [`scripts/n8n.ps1`](../scripts/n8n.ps1). Global npm packages go to `%LOCALAPPDATA%\otomasyon-tools\npm-global\`. See the warning in Step 1 for why these are not on the external drive.
 
+### Import the workflows
+
+The scheduler needs to know where the CLI lives. Set `OTOMASYON_BIN` to the
+`otomasyon` entry point inside your virtualenv — the workflows reference it as
+`{{ $env.OTOMASYON_BIN }}` rather than hard-coding a path:
+
+```bash
+setx OTOMASYON_BIN "%CD%\.venv\Scripts\otomasyon.exe"
+```
+
+Then import the three exports from [`workflows/`](../workflows/):
+
+```bash
+.\scripts\n8n.ps1 -Import
+```
+
+Or from the interface: **Workflows → Import from File**, once per file.
+
+| Workflow | Schedule | Purpose |
+|---|---|---|
+| `production.json` | daily 09:00 | Runs the pipeline, branches on the outcome |
+| `publishing.json` | daily 20:00 | Uploads what a human already approved |
+| `analytics.json` | Mondays 08:00 | Refreshes retention, re-weights ideation |
+
+They arrive **inactive**. Activate them only after `otomasyon doctor` is clean
+and you have watched one run end to end by hand.
+
+The three branches in `production.json` are deliberately left as empty No-Op
+nodes: attach whatever notification you actually use. What matters is that they
+stay separate — the middle branch (`halted`) is normal operation and must not
+alert. See the exit-code table in the README.
+
+> ⚠️ Do not remove `onError: continueRegularOutput` from the Execute Command
+> nodes. `otomasyon run` exits `10` when a gate stops a video, and without that
+> setting n8n treats a working gate as a failed workflow.
+
 > n8n Community Edition is free under the Sustainable Use License: no workflow or execution limits, 400+ integrations and the Code node included. The only restriction is reselling n8n to third parties as a hosted service, which does not apply here.

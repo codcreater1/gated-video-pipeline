@@ -13,12 +13,14 @@
     Kullanım:
         .\scripts\n8n.ps1            # n8n'i başlat
         .\scripts\n8n.ps1 -Install   # n8n'i kur veya güncelle
+        .\scripts\n8n.ps1 -Import    # workflows/ altındaki export'ları içe aktar
         .\scripts\n8n.ps1 -Version   # sürümleri göster
 #>
 
 [CmdletBinding()]
 param(
     [switch]$Install,
+    [switch]$Import,
     [switch]$Version
 )
 
@@ -44,7 +46,11 @@ $env:PATH = "$NodeHome;$($env:NPM_CONFIG_PREFIX);$env:PATH"
 # "Veri D:'de" kurali AGIR medya icindir: render ciktisi, modeller, asset'ler.
 # n8n'in durumu birkac on MB ve operasyonel olarak kritik — harici disk cikarildiginda
 # n8n'in hic acilmamasi kabul edilemez.
-$env:N8N_USER_FOLDER = Join-Path $ToolsRoot "n8n"
+# Disaridan tanimliysa ona saygi duy: testte ve gecici kurulumda veri
+# klasorunu degistirebilmek gerekiyor. Tanimli degilse varsayilan C:.
+if (-not $env:N8N_USER_FOLDER) {
+    $env:N8N_USER_FOLDER = Join-Path $ToolsRoot "n8n"
+}
 New-Item -ItemType Directory -Path $env:N8N_USER_FOLDER -Force | Out-Null
 
 if ($Version) {
@@ -89,6 +95,28 @@ if ($Install) {
 $n8nExe = Join-Path $env:NPM_CONFIG_PREFIX "n8n.cmd"
 if (-not (Test-Path $n8nExe)) {
     Write-Error "n8n kurulu degil. Once sunu calistir:`n  .\scripts\n8n.ps1 -Install"
+}
+
+if ($Import) {
+    $wfDir = Join-Path $PSScriptRoot "..\workflows"
+    if (-not (Test-Path $wfDir)) {
+        Write-Error "workflows/ bulunamadi: $wfDir"
+    }
+
+    # --separate: dizindeki her JSON ayri bir workflow. Ayni ada sahip workflow
+    # varsa n8n yenisini ekler, ustune yazmaz — repo'dan gelen bir dosya
+    # kullanicinin elle duzenledigi workflow'u sessizce silmemeli.
+    Write-Output "workflows/ iceri aktariliyor..."
+    & $n8nExe import:workflow --separate --input="$wfDir"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Ice aktarma basarisiz (cikis kodu $LASTEXITCODE)."
+    }
+
+    Write-Output ""
+    Write-Output "Tamam. Workflow'lar KAPALI geldi."
+    Write-Output "Acmadan once: otomasyon doctor temiz olmali ve bir kosuyu elle izlemis olmalisin."
+    Write-Output "OTOMASYON_BIN tanimli mi: $(if ($env:OTOMASYON_BIN) { $env:OTOMASYON_BIN } else { 'HAYIR - docs/setup.md Adim 8' })"
+    return
 }
 
 # .env'den port/host oku

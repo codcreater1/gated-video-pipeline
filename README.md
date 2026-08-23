@@ -63,7 +63,7 @@ flowchart TD
     L --> M[publish.py → YouTube<br/>resumable upload]
     M --> N[analytics.py<br/>retention, 7+ days later]
     N -.->|bounded axis weights| A
-    M -.->|derived, /usr/bin/bash| P[shorts.py 1080×1920<br/>compilation.py ffmpeg concat]
+    M -.->|derived, no LLM cost| P[shorts.py 1080×1920<br/>compilation.py ffmpeg concat]
     P -.->|same approval gate| I
 
     style N fill:#3d5a3d,color:#fff
@@ -165,6 +165,7 @@ otomasyon doctor && otomasyon init
 | `otomasyon publish <id>` | Upload to YouTube — the only irreversible command |
 | `otomasyon short <id>` | Derive a vertical Short from a published episode |
 | `otomasyon compile` | Stitch published episodes into a 40–60 minute compilation |
+| `otomasyon run [--json]` | Run the pipeline end to end — what n8n calls |
 | `otomasyon analytics [--refresh]` | Retention per episode and the axis weights it produces |
 | `otomasyon setup-node` | Fetch portable Node 22 for n8n (leaves system PATH alone) |
 
@@ -272,9 +273,63 @@ So comparison is now scoped by format: Shorts compete with Shorts, episodes with
 
 Compilations get their own rule instead, because measuring script similarity on an assembly of its own members is meaningless. What matters there is whether two compilations share too many episodes: republishing the same twelve episodes in a different order is repetition in its plainest form, so overlap above 50% is refused.
 
+## Scheduling, and the difference between a gate and a fault
+
+The pipeline is driven by n8n, which calls `otomasyon run` on a schedule. That
+hand-off is where automating a *gated* pipeline gets interesting.
+
+A scheduler has to answer one question every night: did this go wrong? For most
+pipelines a non-zero exit code means yes. Here it usually means the opposite —
+the variation gate rejected a near-duplicate, or the daily ceiling was already
+reached. **The pipeline worked.** Reporting that as a failure would page someone
+every time a gate did its job, and a few weeks later the alerts get muted and a
+real fault goes unnoticed.
+
+So `otomasyon run` separates the two cases in its exit code:
+
+| Code | Meaning | Should it alert? |
+|---:|---|---|
+| `0` | Video produced, waiting for approval | No — notify |
+| `10` | A gate stopped it | **No — this is normal operation** |
+| `1` | Something broke | Yes |
+
+The distinction lives on `StageResult.halted`, not in string-matching the error
+text, so each stage declares which kind of stop it is at the point it happens.
+`--json` emits the same classification as a stable object (`outcome`,
+`stopped_at`, `reason`, per-stage detail) for the scheduler to branch on.
+
+### The workflows
+
+[`workflows/`](workflows/) holds three importable n8n exports:
+
+| Workflow | Schedule | What it does |
+|---|---|---|
+| `production.json` | daily 09:00 | Runs the pipeline, branches three ways on the outcome |
+| `publishing.json` | daily 20:00 | Publishes everything a human already approved |
+| `analytics.json` | Mondays 08:00 | Refreshes retention, which re-weights ideation |
+
+Every Execute Command node sets `onError: continueRegularOutput`. Without it
+n8n treats exit `10` as a failed workflow and aborts — which would undo the
+whole point of having a separate code for it. A test asserts this on every
+command node, because the symptom is a workflow that looks broken while the
+pipeline is working perfectly.
+
+The exports are verified rather than assumed: they were imported into n8n
+2.34.5 and exported back, confirming the nodes, connections and `onError`
+settings survive the round-trip.
+
+### Keeping the workflows honest
+
+Workflows call the CLI by name from a JSON file no compiler checks. Rename a
+command and n8n keeps running while the command fails every night, silently.
+[`tests/test_automation.py`](tests/test_automation.py) parses the exports and
+asserts every command they invoke actually exists in the CLI, that all three
+outcomes are branched separately, and that the workflows ship inactive so
+cloning the repo never starts producing on its own.
+
 ## Status
 
-Implemented and tested end to end: ideation with performance feedback, scripting, storyboarding, narration, TTS, the background pack, rendering in both aspect ratios, all four gates, the review queue, YouTube publishing, post-publish analytics, the database, and the CLI — **181 tests**, run on every push by CI.
+Implemented and tested end to end: ideation with performance feedback, scripting, storyboarding, narration, TTS, the background pack, rendering in both aspect ratios, all four gates, the review queue, YouTube publishing, post-publish analytics, the database, and the CLI — **202 tests**, run on every push by CI.
 
 Neither the upload nor the analytics path touches a Google API in tests: the uploader and the metrics fetcher are both injectable, so the tests assert what *would* be sent and what *would* be done with what comes back.
 
@@ -299,7 +354,8 @@ Next: Channel B is written and configured but stays inactive until Channel A has
 │  └─ src/
 │     ├─ characters/   #   Fen and companions, drawn in SVG
 │     └─ backgrounds/  #   12 terrains resolved from the asset id
-├─ tests/              # 181 tests, no external-drive dependency
+├─ tests/              # 202 tests, no external-drive dependency
+├─ workflows/          # n8n exports — the scheduler side
 ├─ scripts/n8n.ps1     # n8n launcher
 └─ docs/
 ```

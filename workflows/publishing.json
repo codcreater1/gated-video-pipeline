@@ -1,0 +1,101 @@
+{
+  "name": "Otomasyon - Yayin",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 20 * * *"
+            }
+          ]
+        }
+      },
+      "name": "Her aksam 20:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "command": "={{ $env.OTOMASYON_BIN }} uploads --json"
+      },
+      "name": "Onaylilari listele",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        40,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Bos liste hata degil: onaylanmis is yoksa yapilacak is yoktur.\nconst rows = JSON.parse(($input.first().json.stdout || '[]').trim());\nreturn rows.map(function (r) { return { json: r }; });"
+      },
+      "name": "Listeyi ac",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "command": "={{ $env.OTOMASYON_BIN }} publish {{ $json.job_id }}"
+      },
+      "name": "YouTube'a yukle",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        560,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Her aksam 20:00": {
+      "main": [
+        [
+          {
+            "node": "Onaylilari listele",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Onaylilari listele": {
+      "main": [
+        [
+          {
+            "node": "Listeyi ac",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Listeyi ac": {
+      "main": [
+        [
+          {
+            "node": "YouTube'a yukle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
