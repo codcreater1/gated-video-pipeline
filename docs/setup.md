@@ -94,6 +94,8 @@ Minimum required:
 - `ANTHROPIC_API_KEY` — for script generation
 - `YT_CLIENT_SECRET_FILE` — for YouTube upload (Step 5)
 
+`OPENROUTER_API_KEY` powers thumbnail generation. Leave it empty and the thumbnail step is skipped — the pipeline still runs and YouTube picks its own frame. The key lives only in `.env`, which is gitignored; nothing writes it anywhere else.
+
 `KLING_API_KEY` may be left empty; the pipeline then falls back entirely to asset-pack rendering and spends $0 on AI video.
 
 ## Step 4 — Verification

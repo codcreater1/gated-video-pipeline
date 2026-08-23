@@ -99,7 +99,11 @@ Scripts refer to Fen by name, never "the otter". Fen's appearance is **not descr
 
 ### Visual language
 
-Code-based vector art (SVG/React). Character consistency is guaranteed **by construction**: the same component produces the same character in every episode. No image model required, cost $0.
+Code-based vector art (SVG/React). Character consistency is guaranteed **by construction**: the same component produces the same character in every episode. No image model touches the video itself, cost $0.
+
+> **One exception, and its boundary.** Thumbnails are generated with an image model (`core/thumbnail.py`). A thumbnail is not video content — it is the marketing surface, one still per video, and on an MFK channel click-through is the strongest lever left after retention (see §1 for what MFK turns off).
+>
+> The boundary that keeps this from eroding the rule above: generation is **never free-form**. The model receives an actual rendered frame of the episode as a reference and is asked to recompose it. Free-form generation would draw a different otter every episode, destroying the one piece of continuity the brand has — and a thumbnail that does not represent the video is a misleading-thumbnail violation, which is not something to experiment with on a children's channel.
 
 - Round silhouettes, no sharp corners — sharpness signals alertness
 - Eyes half-closed; fully closed at rest

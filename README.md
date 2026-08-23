@@ -165,6 +165,7 @@ otomasyon doctor && otomasyon init
 | `otomasyon publish <id>` | Upload to YouTube — the only irreversible command |
 | `otomasyon short <id>` | Derive a vertical Short from a published episode |
 | `otomasyon compile` | Stitch published episodes into a 40–60 minute compilation |
+| `otomasyon thumbnail <id>` | Generate a thumbnail from the episode's own frame |
 | `otomasyon run [--json]` | Run the pipeline end to end — what n8n calls |
 | `otomasyon analytics [--refresh]` | Retention per episode and the axis weights it produces |
 | `otomasyon setup-node` | Fetch portable Node 22 for n8n (leaves system PATH alone) |
@@ -327,9 +328,49 @@ asserts every command they invoke actually exists in the CLI, that all three
 outcomes are branched separately, and that the workflows ship inactive so
 cloning the repo never starts producing on its own.
 
+## Thumbnails — the one place an image model is allowed
+
+Everything the viewer watches is drawn in code, on purpose: the same component
+renders the same character in every episode, so consistency is guaranteed by
+construction rather than by prompting. [`core/thumbnail.py`](core/thumbnail.py)
+is the single exception, and the interesting part is the boundary that keeps it
+from swallowing the rule.
+
+A thumbnail is not video content. It is the marketing surface — one still per
+video, and on a Made-for-Kids channel click-through is the strongest lever left
+after retention, because MFK disables most of the others.
+
+But generation is **never free-form**. The model is handed an actual rendered
+frame of that episode as a reference and asked to recompose it, because
+free-form generation fails twice over:
+
+- It would draw a different otter every episode. Fen being constant is the only
+  continuity the brand has.
+- A thumbnail that does not represent the video is a misleading-thumbnail
+  violation — not something to experiment with on a children's channel.
+
+The prompt is built from that episode's own premise (setting, companion), carries
+the channel's visual language, and explicitly excludes the banned topics from
+[content-guidelines §3](docs/content-guidelines.md). Tests assert all of it
+without calling the API.
+
+Two smaller decisions worth naming:
+
+**It runs before approval, not at publish.** A thumbnail generated at upload time
+is a thumbnail nobody looked at. It appears on the review card, so the human
+approving the video approves the thumbnail with it.
+
+**Cost is recorded, not estimated.** OpenRouter prices image output per token, so
+there is no fixed per-image price to hard-code. The budget gate pre-checks with a
+deliberately conservative figure, then the ledger records the real `usage.cost`
+the API returns.
+
+If `OPENROUTER_API_KEY` is unset the step is skipped and the pipeline continues —
+a missing thumbnail is not a reason to consider a video unproduced.
+
 ## Status
 
-Implemented and tested end to end: ideation with performance feedback, scripting, storyboarding, narration, TTS, the background pack, rendering in both aspect ratios, all four gates, the review queue, YouTube publishing, post-publish analytics, the database, and the CLI — **202 tests**, run on every push by CI.
+Implemented and tested end to end: ideation with performance feedback, scripting, storyboarding, narration, TTS, the background pack, rendering in both aspect ratios, all four gates, the review queue, YouTube publishing, post-publish analytics, the database, and the CLI — **220 tests**, run on every push by CI.
 
 Neither the upload nor the analytics path touches a Google API in tests: the uploader and the metrics fetcher are both injectable, so the tests assert what *would* be sent and what *would* be done with what comes back.
 
@@ -346,6 +387,7 @@ Next: Channel B is written and configured but stays inactive until Channel A has
 │  ├─ narration.py, voice.py                       # Kokoro TTS
 │  ├─ render.py        #   Remotion driver
 │  ├─ publish.py       #   YouTube upload — the irreversible step
+│  ├─ thumbnail.py     #   the one image-model call, reference-guided
 │  ├─ analytics.py     #   retention → bounded ideation weights
 │  ├─ shorts.py        #   vertical Shorts derived from published episodes
 │  ├─ compilation.py   #   40–60 min assemblies, concatenated not rendered
@@ -354,7 +396,7 @@ Next: Channel B is written and configured but stays inactive until Channel A has
 │  └─ src/
 │     ├─ characters/   #   Fen and companions, drawn in SVG
 │     └─ backgrounds/  #   12 terrains resolved from the asset id
-├─ tests/              # 202 tests, no external-drive dependency
+├─ tests/              # 220 tests, no external-drive dependency
 ├─ workflows/          # n8n exports — the scheduler side
 ├─ scripts/n8n.ps1     # n8n launcher
 └─ docs/

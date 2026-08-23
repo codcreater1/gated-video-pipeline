@@ -112,7 +112,7 @@ def test_asamalar_dogru_sirada_calisir():
     results = _run()
 
     assert [r.stage for r in results] == [
-        "kadans", "senaryo", "seslendirme", "varyasyon", "render", "onay",
+        "kadans", "senaryo", "seslendirme", "varyasyon", "render", "thumbnail", "onay",
     ]
     assert all(r.ok for r in results), pipeline.summary(results)
 
@@ -288,3 +288,25 @@ def test_eylem_karakter_pozunu_secer():
     assert storyboard._character_id("owl", "sits and rests").endswith("/resting")
     assert storyboard._character_id("owl", "looks at the moon").endswith("/looking")
     assert storyboard._character_id("owl", "carries a stone").endswith("/carrying")
+
+
+def test_thumbnail_renderdan_sonra_onaydan_once():
+    """Sıra iki kısıttan doğuyor.
+
+    Thumbnail render'DAN SONRA olmalı: referans karesi videodan çıkarılıyor,
+    video yoksa referans da yok. Onay'DAN ÖNCE olmalı: yanıltıcı thumbnail
+    videonun kendisi kadar politika riski taşıyor ve insan onaylarken onu
+    görmeli. Yayın anında üretmek, kimsenin bakmadığı bir thumbnail demekti.
+    """
+    stages = [r.stage for r in _run()]
+    assert stages.index("render") < stages.index("thumbnail") < stages.index("onay")
+
+
+def test_thumbnail_uretilemezse_hat_durmaz():
+    """Anahtar yokken (testte hep öyle) thumbnail atlanır ama iş tamamlanır."""
+    results = _run()
+
+    thumb = next(r for r in results if r.stage == "thumbnail")
+    assert thumb.ok
+    assert thumb.detail == "atlandi"
+    assert results[-1].stage == "onay"

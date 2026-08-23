@@ -82,6 +82,7 @@ class PublishResult:
     channel: str
     made_for_kids: bool
     privacy_status: str
+    thumbnail_set: bool = False
 
     @property
     def url(self) -> str:
@@ -339,6 +340,32 @@ def _youtube_upload(
     return str(video_id)
 
 
+def set_thumbnail(channel: config.Channel, video_id: str, image_path: Path) -> bool:
+    """Yuklenmis videoya thumbnail atar.
+
+    Basarisizligi yayini geri almaz: video zaten YouTube'da. Thumbnail
+    atanamazsa YouTube kendi karesini secer ve video yayinda kalir. Bu yuzden
+    False doner, exception firlatmaz.
+
+    Not: `thumbnails.set` YPP'ye kabul edilmemis kanallarda 403 doner —
+    ozel thumbnail dogrulanmis kanal ozelligi. Bu beklenen bir durum.
+    """
+    if not image_path.exists():
+        return False
+
+    try:
+        service = _service(channel)
+        from googleapiclient.http import MediaFileUpload
+
+        service.thumbnails().set(
+            videoId=video_id,
+            media_body=MediaFileUpload(str(image_path), mimetype="image/jpeg"),
+        ).execute()
+        return True
+    except Exception:  # noqa: BLE001 — thumbnail yayini bozmamali
+        return False
+
+
 def _archive_card(job_id: int, result: PublishResult) -> None:
     """Onay kartını yayınlanmış arşivine taşır ve yayın bilgisini ekler.
 
@@ -442,6 +469,12 @@ def publish(
         voice_id=job["voice_id"] or profile.voice_id,
         fmt=job["format"],
     )
+
+    # Thumbnail — yuklemeden SONRA, cunku video kimligi gerekiyor. Basarisiz
+    # olursa yayin geri alinmaz; YouTube kendi karesini secer.
+    from core import thumbnail
+
+    result.thumbnail_set = set_thumbnail(channel, video_id, thumbnail.path_for(job_id))
 
     _archive_card(job_id, result)
     return result

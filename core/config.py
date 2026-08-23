@@ -41,6 +41,8 @@ DB_DIR = DATA_ROOT / "db"
 # YouTube OAuth token'ları. Repo içinde DEĞİL — veri kökünde yaşar ki
 # yanlışlıkla commit'lenmesi fiziksel olarak mümkün olmasın.
 CREDENTIALS_DIR = DATA_ROOT / "credentials"
+# Thumbnail'lar cikti agacinda: video ile birlikte yasarlar.
+THUMBNAIL_DIR = OUTPUT_DIR / "thumbnails"
 
 # Onay kuyruğu: render bitmiş ama henüz onaylanmamış videolar
 PENDING_DIR = OUTPUT_DIR / "pending"
@@ -55,6 +57,7 @@ DB_PATH = DB_DIR / "pipeline.sqlite3"
 
 ALL_DIRS = [
     ASSETS_DIR, MODELS_DIR, OUTPUT_DIR, CACHE_DIR, DB_DIR, CREDENTIALS_DIR,
+    THUMBNAIL_DIR,
     PENDING_DIR, APPROVED_DIR, REJECTED_DIR, PUBLISHED_DIR,
 ]
 
@@ -232,6 +235,35 @@ VARIATION_MAX_VOICE_STREAK = 4
 # aynı bölümleri paylaşıp paylaşmadığı. Aynı 12 bölümü farklı sırayla ikinci
 # kez yayınlamak, tekrar sinyalinin en çıplak hâli.
 COMPILATION_MAX_MEMBER_OVERLAP = 0.50
+
+
+# --------------------------------------------------------------------------
+# Thumbnail
+# --------------------------------------------------------------------------
+# Thumbnail video icerigi DEGIL, pazarlama yuzeyi. Bolum gorsellerinin aksine
+# kod-tabanli vektor kurali buraya uygulanmiyor (bkz. content-guidelines §4):
+# video basina bir kare, tek seferlik, ve tiklanma orani MFK bir kanalda
+# retention'dan sonra en onemli kaldirac.
+#
+# Yine de referansli uretiliyor: modele bolumun GERCEK render karesi
+# veriliyor. Serbest uretim her bolumde baska bir su samuru cizerdi — hem
+# marka surekliligini bitirir hem de thumbnail videoyu temsil etmedigi icin
+# YouTube'un yaniltici thumbnail politikasina girerdi.
+
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+
+THUMBNAIL_MODEL = os.getenv("THUMBNAIL_MODEL", "google/gemini-2.5-flash-image")
+OPENROUTER_IMAGES_URL = "https://openrouter.ai/api/v1/images"
+
+# YouTube thumbnail sinirlari: 1280x720 onerilen, 2 MB tavan.
+THUMBNAIL_WIDTH = 1280
+THUMBNAIL_HEIGHT = 720
+THUMBNAIL_MAX_BYTES = 2 * 1024 * 1024
+
+# Bütçe kapısı harcamadan ONCE karar vermek zorunda, ama OpenRouter fiyati
+# token bazli ve modele gore degisiyor. Bu yuzden muhafazakar bir on tahmin
+# kullaniliyor; deftere API'nin dondurdugu GERCEK `usage.cost` yaziliyor.
+THUMBNAIL_ESTIMATE_USD = _float_env("THUMBNAIL_ESTIMATE_USD", 0.06)
 
 
 # --------------------------------------------------------------------------

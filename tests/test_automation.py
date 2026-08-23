@@ -160,7 +160,9 @@ def test_rapor_asamalari_sirayla_tasir():
     report = pipeline.report(_run())
     stages = [s["stage"] for s in report["stages"]]
 
-    assert stages == ["kadans", "senaryo", "seslendirme", "varyasyon", "render", "onay"]
+    assert stages == [
+        "kadans", "senaryo", "seslendirme", "varyasyon", "render", "thumbnail", "onay",
+    ]
     assert all({"stage", "ok", "halted", "detail"} <= set(s) for s in report["stages"])
 
 

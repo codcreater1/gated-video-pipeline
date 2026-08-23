@@ -307,6 +307,21 @@ def run(
     db.update_job(job_id, output_path=str(output_path))
     results.append(StageResult(job_id, "render", True, str(output_path)))
 
+    # Thumbnail ONAYDAN ONCE: insan inceleme kartinda gormeli. Uretilemezse
+    # (anahtar yok, butce dolu, API hatasi) hat DURMAZ — thumbnail'siz video
+    # yayinlanabilir, YouTube kendi karesini secer.
+    from core import thumbnail
+
+    thumb = thumbnail.ensure(job_id)
+    results.append(
+        StageResult(
+            job_id,
+            "thumbnail",
+            True,
+            f"{thumb.path.name} (${thumb.cost_usd:.3f})" if thumb else "atlandi",
+        )
+    )
+
     approval_stage = submit_for_approval(job_id, variation.payload["notes"])
     results.append(approval_stage)
     return results

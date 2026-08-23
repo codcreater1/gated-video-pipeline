@@ -49,6 +49,9 @@ class ReviewCard:
     made_for_kids: bool
     script_excerpt: str
     scene_count: int
+    # Onaylayan insan thumbnail'i GORMELI: yaniltici thumbnail videonun
+    # kendisi kadar politika riski tasiyor (docs/content-guidelines.md §2).
+    thumbnail_path: str = ""
     variation_notes: list[str] = field(default_factory=list)
     checklist: list[str] = field(default_factory=lambda: list(VALUE_CHECKLIST))
 
@@ -66,9 +69,18 @@ class ReviewCard:
             "made_for_kids": self.made_for_kids,
             "scene_count": self.scene_count,
             "script_excerpt": self.script_excerpt,
+            "thumbnail_path": self.thumbnail_path,
             "variation_notes": self.variation_notes,
             "checklist": self.checklist,
         }
+
+
+def _thumbnail_for(job_id: int) -> Path | None:
+    """Uretilmisse thumbnail yolu. Yoksa None — thumbnail zorunlu degil."""
+    from core import thumbnail
+
+    path = thumbnail.path_for(job_id)
+    return path if path.exists() else None
 
 
 def _card_path(job_id: int) -> Path:
@@ -98,6 +110,7 @@ def submit(job_id: int, variation_notes: list[str] | None = None) -> ReviewCard:
         script_excerpt=script[:600] + ("…" if len(script) > 600 else ""),
         scene_count=len(storyboard.get("scenes", [])),
         variation_notes=variation_notes or [],
+        thumbnail_path=str(thumb) if (thumb := _thumbnail_for(job_id)) else "",
     )
 
     config.PENDING_DIR.mkdir(parents=True, exist_ok=True)

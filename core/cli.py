@@ -14,6 +14,7 @@
     otomasyon short <id>        # yayınlanmış bölümden dikey Short türet
     otomasyon compile           # yayınlanmış bölümlerden 40-60 dk derleme
     otomasyon run               # hattı uçtan uca yürüt (n8n bunu çağırır)
+    otomasyon thumbnail <id>    # bölümün render karesinden thumbnail üret
 """
 
 from __future__ import annotations
@@ -450,6 +451,51 @@ def run(
             console.print(f" — iş #{report['job_id']} onay kuyruğunda")
 
     raise typer.Exit(pipeline.exit_code(results))
+
+
+@app.command()
+def thumbnail(
+    job_id: int,
+    force: bool = typer.Option(False, help="Mevcut thumbnail'in üstüne yaz"),
+) -> None:
+    """Bölümün gerçek render karesinden thumbnail üretir.
+
+    Serbest üretim değil: modele videonun kendi karesi referans veriliyor.
+    Aksi hâlde her bölümde başka bir su samuru çıkardı — hem marka
+    sürekliliği biterdi hem de thumbnail videoyu temsil etmediği için
+    YouTube'un yanıltıcı thumbnail politikasına girerdi.
+    """
+    from core import thumbnail as th
+
+    existing = th.path_for(job_id)
+    if existing.exists() and not force:
+        console.print(
+            f"[yellow]Zaten var:[/yellow] {existing}  (--force ile yenile)"
+        )
+        return
+
+    if not th.configured():
+        console.print(
+            "[red]OPENROUTER_API_KEY tanımlı değil.[/red]\n"
+            ".env dosyasına ekle. Boş bırakılırsa hat thumbnail'siz çalışır."
+        )
+        raise typer.Exit(1)
+
+    try:
+        with console.status("Thumbnail üretiliyor…"):
+            result = th.generate(job_id)
+    except (th.ThumbnailError, ValueError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
+
+    console.print(
+        Panel(
+            f"{result.path}\n"
+            f"{result.size_kb} KB  |  ${result.cost_usd:.4f}  |  {result.model}",
+            title=f"Thumbnail hazır — İş #{job_id}",
+        )
+    )
+    console.print(f"\n[dim]İnceleme kartında görünür: otomasyon review {job_id}[/dim]")
 
 
 @app.command()
