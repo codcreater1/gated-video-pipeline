@@ -36,6 +36,8 @@ runtime = [
 dev = [
     "pytest>=8.3",
     "ruff>=0.6",
+    # Thumbnail testi MediaFileUpload'i gercekten kullanir (saf Python, ag cagrisi yok)
+    "google-api-python-client>=2.140",
 ]
 
 [project.scripts]
